@@ -38,7 +38,7 @@ Run the help command as follows:
 
   This program aims to create a zip quine.
   The created zip contains the input file, as well as the zip itself.
-  Usage: java -jar zip_quine_generator.jar inputFile [-o outputFile (ignored when using loop)] [-h] [--debug] [--no-crc] [--num-threads number_of_threads] [--loop]
+  Usage: java -jar zip_quine_generator.jar inputFile [-o outputFile (ignored when using loop)] [-h] [--debug] [--num-threads number_of_threads] [--loop]
   ```
 
 As an example: if you want to generate a normal zip quine including two extra files one.txt and two.jpg, run the following.
@@ -53,9 +53,8 @@ If you want to create a loopy zip file, the program expects two input files and 
   ```
 The output will be one.zip, which contains two.jpg and two.zip. In turn, two.zip will contain one.txt and the originally created one.zip. This process goes on infinitly.
 
-**Note:** There is an option --no-crc. You might notice some zip files take really long to generate. The reason is the CRC-32 value needs to be stored in the zip headers of the zip file. 
-Since the created zip file contains itself, we need to find a CRC-32 value that if we fill it in, it matches with the value of the whole file. This is a bruteforce process and can take some time. 
-Some unzip tools don't require the CRC-32 to be correct, so it can be disabled. The --num-threads option specifies how many threads are used to bruteforce the CRC-32 value.
+**Note:** The CRC-32 value needs to be stored in the zip headers of the zip file. Since the created zip file contains itself, the CRC-32 value has to match a file that already includes that value.
+This value is calculated directly by solving a linear equation over a finite field, so no bruteforcing is needed. The --num-threads option is still accepted, but no longer has any effect.
 
 ## Details
 The creation of these types of zip files is not straight forward. This project was created as my master's thesis and builds upon the foundation of Russ Cox and Erling Ellingsen.
@@ -66,7 +65,7 @@ Because of this achievement, my supervisor suggested to publish this as an artic
 ## Building a jar
 You can build the jar using maven;
 ```
-mvn package -DskipTests
+mvn package -Dmaven.test.skip=true
 ```
 
 ## Contributing
