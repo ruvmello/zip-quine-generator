@@ -461,8 +461,9 @@ class OverlapZIPArchiver(private val zipName: String, private val debug: Boolean
             var final: Boolean
             while (true) {
                 final = rev.isEmpty()
-                z0 = if (end > 0) dz(data, 0, end, final) else EMPTY
-                if (30 + n + z0.size + (if (final) 8 else k) <= 65535) break
+                val worthTrying = end * rho <= 2 * 65535
+                z0 = if (end > 0 && worthTrying) dz(data, 0, end, final) else EMPTY
+                if (worthTrying && 30 + n + z0.size + (if (final) 8 else k) <= 65535) break
                 val cap = g.lc - ph - (if (final) 8 else k)
                 val sol = fitCell(data, end, cap, final, rho)
                     ?: throw IncompressibleException("no exact fit for ${e.name}")
@@ -716,8 +717,8 @@ class OverlapZIPArchiver(private val zipName: String, private val debug: Boolean
             // Directory cell boundaries are hidden inside a valid custom extra TLV.
             // Its data is the 8-byte seed in the cell plus the next actual 8-byte unit.
             val allEntries = ArrayList<Entry>(items.size + 1)
-            allEntries.add(me)
             allEntries.addAll(items)
+            allEntries.add(me)
             val batches = ArrayList<MutableList<Entry>>()
             var current = ArrayList<Entry>()
             var batchSize = 0
@@ -805,7 +806,7 @@ class OverlapZIPArchiver(private val zipName: String, private val debug: Boolean
             // field, and the whole archive CRC must equal it.
             val firstHeaderCrc = 14
             val secondHeaderCrc = h + 5 + 14
-            val centralSelfCrc = cdStart + 16
+            val centralSelfCrc = total - 26 - (46 + me.encoded.size) + 16
             val crcOffsets = setOf(firstHeaderCrc, secondHeaderCrc, centralSelfCrc)
             CRC32Engine.solveRank1CRC(archive, crcOffsets)
             val solved = (archive[firstHeaderCrc].toInt() and 0xff) or
