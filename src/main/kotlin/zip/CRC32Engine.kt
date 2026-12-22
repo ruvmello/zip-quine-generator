@@ -8,6 +8,22 @@ class CRC32Engine {
     }
 }
 
+/** Multiplies a polynomial over GF(2) by x (mod [CRC32Engine.POLYNOMIAL]) in constant time. */
+private fun multiplyByX(value: ULong): ULong {
+    val shifted = (value shl 1) and 0xffffffffUL
+    return if ((value and 0x80000000UL) != 0UL) shifted xor (CRC32Engine.POLYNOMIAL and 0xffffffffUL) else shifted
+}
+
+private val MULTIPLY_BY_X8 = ULongArray(256) { byte ->
+    var value = byte.toULong() shl 24
+    repeat(8) { value = multiplyByX(value) }
+    value
+}
+
+/** Multiplies a polynomial over GF(2) by x^8 (mod [CRC32Engine.POLYNOMIAL]) using a lookup table. */
+private fun multiplyByX8(value: ULong): ULong =
+    ((value shl 8) and 0xffffffffUL) xor MULTIPLY_BY_X8[(((value shr 24) and 0xffUL).toInt())]
+
 /**
  * Calculates a CRC
  *
@@ -99,10 +115,10 @@ fun CRC32Engine.Companion.solveCRCSystem(vararg files: Pair<ByteArray, Map<Int, 
                 if (((data[i].toInt() and 0xff) and (1 shl j)) != 0) {
                     matrix[file][n] = matrix[file][n] xor 0x80000000UL
                 }
-                matrix[file][n] = multiply(matrix[file][n], 2UL, POLYNOMIAL)
+                matrix[file][n] = multiplyByX(matrix[file][n])
             }
             for (j in 0 until n) {
-                matrix[file][j] = multiply(matrix[file][j], 0x100UL, POLYNOMIAL)
+                matrix[file][j] = multiplyByX8(matrix[file][j])
             }
 
             i++
