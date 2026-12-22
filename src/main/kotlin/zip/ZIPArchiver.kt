@@ -254,7 +254,7 @@ class ZIPArchiver(private val zipName: String,
         }
 
         // Check if it is possible to create a quine
-        if (header.size + 5 > 256 * 256) {
+        if (header.size + getLocalFileHeader(this.zipName, 0, 0).size + 5 > 128 * 256) {
             zip.delete()
             println("The input file is too big. Only files that are smaller than 32KiB when compressed are possible to fit inside a zip quine.")
             exitProcess(0)
@@ -313,7 +313,7 @@ class ZIPArchiver(private val zipName: String,
     private fun generateQuine(zipPrefix: ByteArray, footer: ByteArray): ByteArray {
         var quineData = byteArrayOf()
 
-        val huffman = HuffmanCompressor()
+        var huffman = HuffmanCompressor()
 
         // Lp+1
         val firstLiteral = mutableListOf<LZ77Literal>()
@@ -329,10 +329,7 @@ class ZIPArchiver(private val zipName: String,
         // Rp+1
         val pAnd1 = firstLiteral.size
         var repeats = mutableListOf<LZ77Repeat>()
-        for (i in 1..(pAnd1 / 258)) {
-            repeats.add(LZ77Repeat(pAnd1, 258))
-        }
-        repeats.add(LZ77Repeat(pAnd1, pAnd1 % 258))
+        repeats.addAll(splitRepeat(pAnd1, pAnd1))
 
         // Add to zip
         bytesToAdd = huffman.encodeRepeatStaticBlock(repeats, false)
@@ -374,21 +371,23 @@ class ZIPArchiver(private val zipName: String,
             // Rx+3
             val x = bytesToAdd.copyOfRange(5, bytesToAdd.size)  // Header of L is 5 bytes
             repeats = mutableListOf()
-            for (i in 1..(x.size / 258)) {
-                repeats.add(LZ77Repeat(x.size, 258))
-            }
-            repeats.add(LZ77Repeat(x.size, x.size % 258))
+            repeats.addAll(splitRepeat(x.size, x.size))
 
             // Add to zip
             bytesToAdd = huffman.encodeRepeatStaticBlock(repeats, false)
 
-            if (repeats.size == 1 && bytesToAdd.size != 5) {
-                val repeat: LZ77Repeat = repeats[0]
-                bytesToAdd = getFiveByteRepeat(repeat)
+            var done = false
+            if (repeats.size == 1) {
+                val fiveByteRepeat = getFiveByteRepeat(repeats[0])
+                if (fiveByteRepeat.isNotEmpty()) {
+                    bytesToAdd = fiveByteRepeat
+                    huffman = HuffmanCompressor()   // Drop the leftover bits of the replaced encoding
+                    done = true
+                }
             }
 
             quineData += bytesToAdd
-        } while (bytesToAdd.size < 4)
+        } while (!done)
         // Keep track of the encoding for the literal
         var lZAndThree = byteArrayOf()
 
@@ -481,7 +480,7 @@ class ZIPArchiver(private val zipName: String,
     private fun generateQuineLoop(zipPrefix: ByteArray, zipPrefix2: ByteArray, footer: ByteArray, footer2: ByteArray, lhSize: Int): ByteArray {
         var quineData = byteArrayOf()
 
-        val huffman = HuffmanCompressor()
+        var huffman = HuffmanCompressor()
 //        var distanceToFooter = 0
         // Lp2+s2+1
         val firstLiteral = mutableListOf<LZ77Literal>()
@@ -528,10 +527,7 @@ class ZIPArchiver(private val zipName: String,
 
         // You could use 258 here as maximum length, but this might cause a length to be < 3, which is not allowed
         // This is a simple fix
-        for (i in 1..(Rlength / 258)) {
-            repeats.add(LZ77Repeat(pAnd1, 258))
-        }
-        repeats.add(LZ77Repeat(pAnd1, Rlength % 258))
+        repeats.addAll(splitRepeat(pAnd1, Rlength))
 
         // Add to zip
         bytesToAdd = huffman.encodeRepeatStaticBlock(repeats, false)
@@ -551,7 +547,7 @@ class ZIPArchiver(private val zipName: String,
             bytesToAdd = huffman.encodeStoredBlock(rPAndOne, false)
             lXAndThree += bytesToAdd.copyOfRange(5, bytesToAdd.size)
             quineData += bytesToAdd
-            distanceToFooter += bytesToAdd.size - 5
+            distanceToFooter += rPAndOne.size   // The header can be 6 bytes because of leftover bits
 
             // L1
             val lX = bytesToAdd.copyOfRange(0, 5)
@@ -577,21 +573,19 @@ class ZIPArchiver(private val zipName: String,
             // Rx+3
             val x = bytesToAdd.copyOfRange(5, bytesToAdd.size)  // Header of L is 5 bytes
             repeats = mutableListOf()
-            for (i in 1..(x.size / 258)) {
-                repeats.add(LZ77Repeat(x.size, 258))
-            }
-            repeats.add(LZ77Repeat(x.size, x.size % 258))
+            repeats.addAll(splitRepeat(x.size, x.size))
 
             // Add to zip
             bytesToAdd = huffman.encodeRepeatStaticBlock(repeats, false)
             distanceToFooter += x.size
 
             var done = false
-            if (repeats.size == 1 && bytesToAdd.size != 5) {
+            if (repeats.size == 1) {
                 val repeat: LZ77Repeat = repeats[0]
                 val fiveByteRepeat = getFiveByteRepeat(repeat)
                 if (fiveByteRepeat.isNotEmpty()) {
                     bytesToAdd = fiveByteRepeat
+                    huffman = HuffmanCompressor()   // Drop the leftover bits of the replaced encoding
                     done = true
                 }
             }
@@ -695,13 +689,30 @@ class ZIPArchiver(private val zipName: String,
     }
 
     /**
+     * Split a repeat in tokens of at most 258 bytes, without creating a token shorter than the minimum of 3
+     *
+     * @param distance the distance of the repeat
+     * @param length the total length that needs to be repeated, at least 3
+     * @return the repeat tokens
+     */
+    private fun splitRepeat(distance: Int, length: Int): List<LZ77Repeat> {
+        val repeats = mutableListOf<LZ77Repeat>()
+        var remaining = length
+        while (remaining > 0) {
+            val size = if (remaining in 259..260) 255 else minOf(remaining, 258)
+            repeats.add(LZ77Repeat(distance, size))
+            remaining -= size
+        }
+        return repeats
+    }
+
+    /**
      * This method splits a repeat token in two repeat tokens that fit in 5 bytes
      *
      * @param token the token that needs to be split in two to fit in 5 bytes
      * @return the ByteArray that is exactly five bytes
      */
     private fun getFiveByteRepeat(token: LZ77Repeat): ByteArray {
-        val huffman = HuffmanCompressor()
         val length = token.length
         val distance = token.distance
 
@@ -713,8 +724,10 @@ class ZIPArchiver(private val zipName: String,
 
             val repeat2 = LZ77Repeat(distance, length - i)
             val repeats = listOf(repeat1, repeat2)
+            val huffman = HuffmanCompressor()
             val bytes = huffman.encodeRepeatStaticBlock(repeats, false)
-            if (bytes.size == 5) {
+            // The leftover bits must fit in the first byte of the next stored block header
+            if (bytes.size == 5 && huffman.encodeStoredBlock(listOf(), false).size == 5) {
                 return bytes
             }
         }
@@ -732,12 +745,8 @@ class ZIPArchiver(private val zipName: String,
     private fun calculateLastQuineRepeat(footerSize: Int): ByteArray {
         val huffman = HuffmanCompressor()
         var totalLiteralSize = footerSize + 2 * 5   // footer size + 2 * size L0
-        val totalRepeats = totalLiteralSize / 258
         var tokens = mutableListOf<LZ77Repeat>()
-        for (i in 1..totalRepeats) {
-            tokens.add(LZ77Repeat(totalLiteralSize, 258))
-        }
-        tokens.add(LZ77Repeat(totalLiteralSize, totalLiteralSize % 258))
+        tokens.addAll(splitRepeat(totalLiteralSize, totalLiteralSize))
 
         var bytesToAdd = huffman.encode(tokens)
         bytesToAdd += huffman.encodeStoredBlock(listOf(), isLast = false, zeroLiteral = true)
@@ -745,10 +754,7 @@ class ZIPArchiver(private val zipName: String,
 
         totalLiteralSize = footerSize + bytesToAdd.size
         tokens = mutableListOf()
-        for (i in 1..totalRepeats) {
-            tokens.add(LZ77Repeat(totalLiteralSize, 258))
-        }
-        tokens.add(LZ77Repeat(totalLiteralSize, totalLiteralSize % 258))
+        tokens.addAll(splitRepeat(totalLiteralSize, totalLiteralSize))
 
         bytesToAdd = huffman.encode(tokens)
         bytesToAdd += huffman.encodeStoredBlock(listOf(), isLast = false, zeroLiteral = true)
